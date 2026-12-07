@@ -43,13 +43,33 @@ for (const width of [1440, 390, 320]) {
     );
     await page.getByRole("button", { name: "Machine unattended" }).click();
     await expect(page.locator(".vacancy-sign")).toHaveAccessibleName("Vacancy");
-    expect(
-      await page
-        .locator("img")
-        .evaluateAll((images) =>
-          images.every((image) => image.complete && image.naturalWidth > 0),
-        ),
-    ).toBe(true);
+    // Lazy images request nothing until they approach the viewport, so bring
+    // each visible one into view and wait for its decode before judging it. A
+    // hidden image cannot be scrolled to, and one that never starts loading
+    // would leave decode() pending, so each wait is bounded; an image that is
+    // missing, broken or still unloaded is reported by its source.
+    for (const image of await page.locator("img").all()) {
+      if (await image.isVisible()) {
+        await image.scrollIntoViewIfNeeded();
+      }
+    }
+    const notLoaded = await page.locator("img").evaluateAll((images) =>
+      Promise.all(
+        images.map(async (image) => {
+          const decoded = await Promise.race([
+            image.decode().then(
+              () => true,
+              () => false,
+            ),
+            new Promise((resolve) => setTimeout(() => resolve(false), 5000)),
+          ]);
+          const loaded = decoded && image.complete && image.naturalWidth > 0;
+          return loaded ? null : image.getAttribute("src");
+        }),
+      ).then((sources) => sources.filter((source) => source !== null)),
+    );
+    expect(notLoaded, "images that did not load").toEqual([]);
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({
       path: `test-results/website-${width}.png`,
       fullPage: true,
