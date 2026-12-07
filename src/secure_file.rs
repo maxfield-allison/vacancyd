@@ -341,7 +341,9 @@ pub fn create_missing_private_dir(directory: &Path) -> io::Result<()> {
 /// requires (see `windows_acl::protected_root`): one directory per test
 /// process under the `ProgramData` environment variable's directory, created
 /// protected for Administrators and LocalSystem. Tests remove what they
-/// create in it; the empty base is left behind.
+/// create in it, and the process removes the base itself when it exits
+/// normally (see `remove_test_root_at_exit`). A process that is killed
+/// leaves its empty base behind.
 #[cfg(test)]
 pub fn test_root() -> std::path::PathBuf {
     #[cfg(unix)]
@@ -350,15 +352,47 @@ pub fn test_root() -> std::path::PathBuf {
     }
     #[cfg(windows)]
     {
-        static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-        ROOT.get_or_init(|| {
-            let program_data = std::env::var_os("ProgramData").expect("ProgramData is set");
-            let root = Path::new(&program_data)
-                .join(format!("vacancyd-tests-{}", crate::setup::nonce().unwrap()));
-            crate::windows_acl::create_protected_directory(&root).unwrap();
-            root
-        })
-        .clone()
+        TEST_ROOT
+            .get_or_init(|| {
+                let program_data = std::env::var_os("ProgramData").expect("ProgramData is set");
+                let root = Path::new(&program_data)
+                    .join(format!("vacancyd-tests-{}", crate::setup::nonce().unwrap()));
+                crate::windows_acl::create_protected_directory(&root).unwrap();
+                // Registered only after this process created the folder, so
+                // the handler can remove nothing else.
+                // SAFETY: `atexit` takes a plain `extern "C"` function with no
+                // arguments; the handler touches only `TEST_ROOT`.
+                if unsafe { atexit(remove_test_root_at_exit) } != 0 {
+                    // Not fatal: the empty folder stays, as it did before.
+                    eprintln!(
+                        "could not register the cleanup of the test folder {}; it is left behind",
+                        root.display()
+                    );
+                }
+                root
+            })
+            .clone()
+    }
+}
+
+/// The base [`test_root`] created in this process, once it has.
+#[cfg(all(test, windows))]
+static TEST_ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(all(test, windows))]
+extern "C" {
+    /// The C runtime's exit-time hook. `std::process::exit`, which the test
+    /// harness ends in, runs the registered functions.
+    fn atexit(callback: extern "C" fn()) -> i32;
+}
+
+/// Remove this process's own [`test_root`] base, and only that path. A
+/// failure is ignored: a leftover empty folder is the state before this
+/// cleanup existed, and an exit handler has nowhere to report to.
+#[cfg(all(test, windows))]
+extern "C" fn remove_test_root_at_exit() {
+    if let Some(root) = TEST_ROOT.get() {
+        let _ = std::fs::remove_dir_all(root);
     }
 }
 
