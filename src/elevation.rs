@@ -28,6 +28,7 @@
 //! These do not overlap the `admin-request` codes (20 to 41).
 
 use std::fmt;
+use std::path::Path;
 
 /// What kind of startup failure this is. Each has its own exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +112,67 @@ pub fn classify(code: i32, elevated: Option<bool>) -> Option<Kind> {
         ERROR_FAILED_SERVICE_CONTROLLER_CONNECT => Some(Kind::NotUnderServiceManager),
         _ => None,
     }
+}
+
+/// A folder that an elevated process asked Windows to create and Windows
+/// refused with "access denied". Elevation cannot help when the process is
+/// already elevated. The parent folder's permissions can cause this (its
+/// inheritable entries can forbid the creator to set permissions on a new
+/// child), and so can security software; the message names both without
+/// claiming which. The OS error stays in the chain beneath it.
+#[derive(Debug)]
+struct ParentRefused {
+    path: String,
+    parent: String,
+    source: std::io::Error,
+}
+
+impl fmt::Display for ParentRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Windows denied access while creating the protected folder {}. The process is already elevated, so running elevated again will not help. Check the permissions on its parent folder {} and review the security software logs",
+            self.path, self.parent
+        )
+    }
+}
+
+impl std::error::Error for ParentRefused {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+/// Whether an access-denied failure from creating a folder belongs to the
+/// parent's permissions rather than to a missing elevation: the code is
+/// "access denied" and the token is known to be elevated. An unelevated or
+/// unreadable token leaves it to [`classify`].
+fn refused_by_parent(code: Option<i32>, elevated: Option<bool>) -> bool {
+    code == Some(ERROR_ACCESS_DENIED) && elevated == Some(true)
+}
+
+/// Say what refused `error`, from creating the folder `path`, when it is the
+/// parent's permissions; any other error is returned unchanged. The kind and
+/// the OS error stay reachable through the chain.
+// Called by the Windows folder creation only; the tests exercise it everywhere.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn explain_folder_refusal(
+    path: &Path,
+    error: std::io::Error,
+    elevated: Option<bool>,
+) -> std::io::Error {
+    if !refused_by_parent(error.raw_os_error(), elevated) {
+        return error;
+    }
+    let parent = path.parent().unwrap_or(path);
+    std::io::Error::new(
+        error.kind(),
+        ParentRefused {
+            path: path.display().to_string(),
+            parent: parent.display().to_string(),
+            source: error,
+        },
+    )
 }
 
 /// The first OS error code in `error`'s chain.
@@ -325,6 +387,52 @@ mod tests {
         // And an already-mapped error is not mapped twice.
         let again = explain_with("outer step", error, Some(false));
         assert!(!format!("{again:#}").contains("outer step"));
+    }
+
+    #[test]
+    fn an_elevated_refusal_to_create_a_folder_blames_the_parent_not_elevation() {
+        let path = Path::new("ProgramData/vacancyd/admission");
+        let refused = std::io::Error::from_raw_os_error(ERROR_ACCESS_DENIED);
+        let kind = refused.kind();
+
+        let error = explain_folder_refusal(path, refused, Some(true));
+
+        let text = error.to_string();
+        assert!(text.contains("ProgramData/vacancyd/admission"), "{text}");
+        assert!(text.contains("permissions on its parent folder"), "{text}");
+        assert!(text.contains("security software"), "{text}");
+        assert!(
+            text.contains("ProgramData/vacancyd and review the security software logs"),
+            "{text}"
+        );
+        assert!(
+            text.contains("running elevated again will not help"),
+            "{text}"
+        );
+        assert_eq!(error.kind(), kind);
+        // The OS error stays in the chain, so a later explain() still sees it.
+        let wrapped = anyhow::Error::new(error);
+        assert_eq!(os_error_code(&wrapped), Some(ERROR_ACCESS_DENIED));
+        // And it is not mistaken for a missing elevation.
+        assert!(startup_error(&explain_with("creating", wrapped, Some(true))).is_none());
+    }
+
+    #[test]
+    fn folder_refusals_without_a_known_elevated_token_keep_their_own_message() {
+        let path = Path::new("ProgramData/vacancyd/admission");
+        for elevated in [Some(false), None] {
+            let error = std::io::Error::from_raw_os_error(ERROR_ACCESS_DENIED);
+            let before = error.to_string();
+            let after = explain_folder_refusal(path, error, elevated);
+            assert_eq!(after.to_string(), before);
+            assert_eq!(after.raw_os_error(), Some(ERROR_ACCESS_DENIED));
+        }
+        // Other errors from an elevated process are not the parent's doing.
+        for code in [ERROR_SHARING_VIOLATION, 2, ERROR_INVALID_OWNER] {
+            let error = std::io::Error::from_raw_os_error(code);
+            let after = explain_folder_refusal(path, error, Some(true));
+            assert_eq!(after.raw_os_error(), Some(code));
+        }
     }
 
     #[test]

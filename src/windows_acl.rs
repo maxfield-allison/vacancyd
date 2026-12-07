@@ -482,7 +482,13 @@ fn create_directory_with(path: &Path, sddl: &str) -> io::Result<()> {
     };
     // SAFETY: NUL-terminated path and attributes that outlive the call.
     if unsafe { CreateDirectoryW(name.as_ptr(), &attributes) } == 0 {
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        // An elevated caller refused here is refused by the parent's
+        // permissions; saying "needs elevation" would send it the wrong way.
+        let elevated = crate::elevation::current_process_is_elevated().ok();
+        return Err(crate::elevation::explain_folder_refusal(
+            path, error, elevated,
+        ));
     }
     Ok(())
 }
