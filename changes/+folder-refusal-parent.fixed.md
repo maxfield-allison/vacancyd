@@ -1,1 +1,1 @@
-On Windows, an elevated run whose protected-folder creation Windows refuses now says the parent folder's permissions refused it, instead of leaving a bare access-denied error.
+When Windows denies protected folder creation from an elevated vacancyd, the error now says that elevating again will not help and names the parent folder. Check that folder's permissions and review the security software logs.
