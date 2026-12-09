@@ -1,0 +1,1 @@
+This release updates dependencies covered by RustSec advisories: cookie 0.18.3, serde_json 1.0.157 and url 2.5.9 fix reported vulnerabilities, rustix 1.1.6 fixes unsound extended-attribute reads, and serde and pin-project-lite move to 1.0.230 and 0.2.19. Upgrade vacancyd, or rebuild from the updated lockfile if you build from source.

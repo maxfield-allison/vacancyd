@@ -18,7 +18,7 @@ ARG TOOLS_IMAGE=docker.io/library/busybox:1.37.0@sha256:bdf57e528e45e4433820e045
 # glibc and the C runtime the binary links against, CA certificates, no shell.
 # Chosen over distroless cc-debian12/13, which carried unfixed high and critical
 # glibc, OpenSSL and zlib findings when this was pinned (docs/container.md).
-ARG RUNTIME_IMAGE=cgr.dev/chainguard/glibc-dynamic:latest@sha256:3f1283dc2a6a48c25cd2e1c7730a871b19b721975240e108e0d6a73b555a3a20
+ARG RUNTIME_IMAGE=cgr.dev/chainguard/glibc-dynamic:latest@sha256:4f076ea9e26eb05353ab8aa0af7c43f0f6086152a52dc30b212dbdd7147565c3
 
 FROM --platform=$BUILDPLATFORM ${TOOLS_IMAGE} AS payload
 ARG TARGETARCH
