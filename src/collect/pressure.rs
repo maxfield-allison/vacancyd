@@ -2410,7 +2410,7 @@ also_requires = ["mem"]
     #[cfg(unix)]
     fn cache_directory_with_mode(name: &str, mode: u32) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let directory = std::env::temp_dir().join(format!(
+        let directory = crate::secure_file::test_root().join(format!(
             "vacancyd-cache-{name}-{}",
             crate::setup::nonce().unwrap()
         ));

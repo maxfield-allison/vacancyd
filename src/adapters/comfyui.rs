@@ -1765,17 +1765,29 @@ mod tests {
     #[tokio::test]
     async fn streamed_reads_are_bounded_by_progress_not_by_their_length() {
         let http = reqwest::Client::new();
+        // A read that must succeed gets bounds several times the pace the
+        // server keeps (headers 100 ms, chunks 150 ms apart), so a loaded
+        // machine that delays a reply by hundreds of milliseconds does not
+        // look like a stall. The pace only ever slows under load, so the 1.8 s
+        // total below stays beyond the one second stall bound.
         let bounds = ReadBounds {
             max_bytes: 1 << 20,
+            headers: Duration::from_secs(5),
+            stall: Duration::from_secs(1),
+            total: Duration::from_secs(30),
+        };
+        // A read that must fail for want of progress can use short bounds:
+        // a timer never fires early, and the server never answers.
+        let impatient = ReadBounds {
             headers: Duration::from_millis(400),
             stall: Duration::from_millis(400),
-            total: Duration::from_secs(30),
+            ..bounds
         };
         let parse = |listing: Listing| -> Result<serde_json::Value> {
             Ok(serde_json::from_reader(listing)?)
         };
-        // Twelve chunks 150 ms apart: 1.8 s in all, far beyond the stall
-        // bound, and each gap well inside it.
+        // Twelve chunks 150 ms apart: 1.8 s in all, beyond the stall bound,
+        // and each gap well inside it.
         let body = queue_json(&["owner-1"], &["owner-2", "job-a"], 1 << 10);
         let chunks: Vec<String> = body
             .as_bytes()
@@ -1783,7 +1795,7 @@ mod tests {
             .map(|c| String::from_utf8(c.to_vec()).unwrap())
             .collect();
         let (base, server) = paced(
-            Duration::from_millis(300),
+            Duration::from_millis(100),
             chunks,
             Duration::from_millis(150),
             false,
@@ -1805,7 +1817,7 @@ mod tests {
             true,
         )
         .await;
-        let error = stream_json_within(http.get(format!("{base}/queue")), parse, bounds)
+        let error = stream_json_within(http.get(format!("{base}/queue")), parse, impatient)
             .await
             .unwrap_err()
             .to_string();
@@ -1814,7 +1826,7 @@ mod tests {
 
         // Headers that never come.
         let (base, server) = paced(Duration::from_secs(3600), vec![], Duration::ZERO, false).await;
-        let error = stream_json_within(http.get(format!("{base}/queue")), parse, bounds)
+        let error = stream_json_within(http.get(format!("{base}/queue")), parse, impatient)
             .await
             .unwrap_err()
             .to_string();

@@ -336,7 +336,14 @@ pub fn create_missing_private_dir(directory: &Path) -> io::Result<()> {
 }
 
 /// A base directory for tests that create directories through the checked
-/// route. On Unix it is the temporary directory. On Windows it stands in for
+/// route. On Unix it is a private (0700) directory made for this test process
+/// under the first of the temporary directory, `/tmp` and `/dev/shm` whose
+/// whole path passes [`replaceable_path`]. The path check walks every
+/// directory above its target, so a temporary directory below a group-writable
+/// one (a session's scratch area, say) can never hold a passing test path,
+/// however private the directory made inside it. The product is right to
+/// refuse such a path, so the tests move to a root that passes. The empty
+/// directory is removed when the process exits. On Windows it stands in for
 /// the protected `ProgramData\vacancyd` folder, which the path check
 /// requires (see `windows_acl::protected_root`): one directory per test
 /// process under the `ProgramData` environment variable's directory, created
@@ -348,7 +355,34 @@ pub fn create_missing_private_dir(directory: &Path) -> io::Result<()> {
 pub fn test_root() -> std::path::PathBuf {
     #[cfg(unix)]
     {
-        std::env::temp_dir()
+        static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+        extern "C" fn remove_root_if_empty() {
+            if let Some(root) = ROOT.get() {
+                // Not empty means a failed test left evidence; keep it.
+                let _ = std::fs::remove_dir(root);
+            }
+        }
+        ROOT.get_or_init(|| {
+            let name = format!("vacancyd-tests-{}", crate::setup::nonce().unwrap());
+            let bases = [
+                std::env::temp_dir(),
+                Path::new("/tmp").to_path_buf(),
+                Path::new("/dev/shm").to_path_buf(),
+            ];
+            let root = bases
+                .iter()
+                .map(|base| base.join(&name))
+                .find(|root| matches!(replaceable_path(root), Ok(None)))
+                .unwrap_or_else(|| {
+                    panic!("none of {bases:?} has a path no other account can replace")
+                });
+            create_private_dir(&root).unwrap();
+            // SAFETY: the handler is a plain function that only removes a
+            // directory; atexit has no other preconditions.
+            unsafe { libc::atexit(remove_root_if_empty) };
+            root
+        })
+        .clone()
     }
     #[cfg(windows)]
     {
@@ -471,11 +505,11 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
-    /// An empty scratch directory with `mode`, under the sticky temp root.
+    /// An empty scratch directory with `mode`, under the private test root.
     #[cfg(unix)]
     fn scratch(name: &str, mode: u32) -> std::path::PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let directory = std::env::temp_dir().join(format!(
+        let directory = test_root().join(format!(
             "vacancyd-path-{name}-{}",
             crate::setup::nonce().unwrap()
         ));
@@ -525,7 +559,8 @@ mod tests {
     #[test]
     fn a_private_path_below_a_sticky_directory_can_be_created_and_is_private() {
         use std::os::unix::fs::PermissionsExt;
-        // The temp root is sticky: others may add names but not replace these.
+        // Others may add names to the temp directory above the test root but
+        // not replace these.
         let parent = scratch("sticky-child", 0o700);
         let cache = parent.join("a").join("b");
         assert_eq!(replaceable_path(&cache).unwrap(), None);
