@@ -155,7 +155,7 @@ try {
     if ($actionTypes['ProtectConfiguration'] -ne '3073' -or
         $actionSources['ProtectConfiguration'] -ne 'Wix4UtilCA_X64' -or
         $actionTargets['ProtectConfiguration'] -ne 'WixQuietExec' -or
-        $actionTargets['SetProtectConfiguration'] -ne '"[#VacancydExe]" protect-config --config "[CommonAppDataVacancyd]vacancyd.toml" --require-admin-owner') {
+        $actionTargets['SetProtectConfiguration'] -ne '"[#VacancydExe]" protect-config --config "[CommonAppDataVacancyd]vacancyd.toml" --require-admin-owner --create-starter-if-missing') {
         throw 'Configuration protection must use the fixed checked non-impersonating deferred action'
     }
     foreach ($action in @('SetProtectConfiguration', 'ProtectConfiguration')) {
@@ -165,10 +165,22 @@ try {
             throw 'Configuration must be protected after file installation and before service start'
         }
     }
+    # The configuration is written by protect-config, never by a file rule an
+    # upgrade can apply: no File row may name it and no component may own it.
+    $fileNames = Read-Pairs 'SELECT `File`, `FileName` FROM `File`'
+    foreach ($row in $fileNames.GetEnumerator()) {
+        if ($row.Value -match '(^|\|)vacancyd\.toml$' -or $row.Key -eq 'InstalledConfig') {
+            throw 'The MSI must not carry vacancyd.toml as a file: an upgrade could replace the operator configuration'
+        }
+    }
+    $componentIds = Read-Pairs 'SELECT `Component`, `ComponentId` FROM `Component`'
+    if ($componentIds.ContainsKey('StarterConfig') -or
+        $componentIds.Values -contains '{50A6F90B-E356-4F35-82C7-C585DB63E28D}') {
+        throw 'The retired starter configuration component must not return'
+    }
     $permissions = Read-Pairs 'SELECT `LockObject`, `SDDLText` FROM `MsiLockPermissionsEx`'
-    if ($permissions['CommonAppDataVacancyd'] -ne 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' -or
-        $permissions['InstalledConfig'] -ne 'O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)') {
-        throw 'Installed configuration must be owned by Administrators and accessible only to Administrators and LocalSystem'
+    if ($permissions['CommonAppDataVacancyd'] -ne 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') {
+        throw 'Installed configuration directory must be owned by Administrators and accessible only to Administrators and LocalSystem'
     }
     Write-Output 'MSI artifact checks passed: machine scope, transactional removal, owned regular-shortcut policy, bounded service recovery, explicit upgrade/uninstall reboot'
 } finally {

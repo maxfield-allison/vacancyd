@@ -39,6 +39,7 @@ mod secure_file;
 #[cfg(any(windows, test))]
 mod service_log;
 mod setup;
+mod starter_config;
 mod state;
 #[cfg(test)]
 mod test_log;
@@ -90,6 +91,11 @@ enum Command {
         /// Administrators or LocalSystem instead of taking ownership of it.
         #[arg(long)]
         require_admin_owner: bool,
+        /// Installer mode: write the inert starter configuration first, but
+        /// only when no file exists there. An existing file is never
+        /// replaced or truncated.
+        #[arg(long)]
+        create_starter_if_missing: bool,
     },
     /// Migrate config bytes and sibling credential files into a protected directory.
     ///
@@ -299,13 +305,22 @@ async fn execute(command: Command) -> Result<()> {
         Command::ProtectConfig {
             config,
             require_admin_owner,
+            create_starter_if_missing,
         } => {
-            windows_acl::protect_config(&config, require_admin_owner)
-                .context("protecting configuration permissions")
-                .map_err(|error| {
-                    elevation::explain(format!("protecting {}", config.display()), error)
-                })?;
-            println!("Configuration permissions verified; bytes unchanged.");
+            let created = windows_acl::protect_config(
+                &config,
+                require_admin_owner,
+                create_starter_if_missing,
+            )
+            .context("protecting configuration permissions")
+            .map_err(|error| {
+                elevation::explain(format!("protecting {}", config.display()), error)
+            })?;
+            if created {
+                println!("Created the starter configuration and verified its permissions.");
+            } else {
+                println!("Configuration permissions verified; bytes unchanged.");
+            }
             Ok(())
         }
         Command::MigrateConfig {
@@ -459,6 +474,9 @@ where
         })?,
     );
     *state.admission.lock().unwrap() = ledger;
+    for warning in &state.config_warnings {
+        tracing::warn!("{warning}");
+    }
     state.log.configure(state.config.log.level);
     let tracked_gpus = if state.config.owner.gpu_pressure.enabled {
         collect::pressure::lendable_gpu_ids(&state.config).len()
@@ -678,6 +696,9 @@ async fn status(addr: &str) -> Result<()> {
     if let Some(line) = format_admin_channel(&body["admin_channel"]) {
         println!("{line}");
     }
+    for line in format_config_warnings(&body["config_warnings"]) {
+        println!("{line}");
+    }
     for line in format_held_work(&body["work"]) {
         println!("{line}");
     }
@@ -875,6 +896,17 @@ fn format_admin_channel(channel: &serde_json::Value) -> Option<String> {
     (channel["state"].as_str() == Some("unavailable")).then(|| {
         "  local admin channel unavailable: loopback reads and pauses still work, and HTTP administration remains available with an admin token; the service log says why".into()
     })
+}
+
+/// A line for each problem the daemon found in the configuration it loaded.
+fn format_config_warnings(warnings: &serde_json::Value) -> Vec<String> {
+    warnings
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|warning| warning.as_str())
+        .map(|warning| format!("  configuration warning: {warning}"))
+        .collect()
 }
 
 /// A line for each held reservation. Held work keeps its resources from
@@ -1097,6 +1129,19 @@ mod task_tests {
             format_held_work(&work),
             vec!["  work 44 held 4500s: comfyui on gpu0, mem; completion unconfirmed. Stop or verify it at the upstream, then release it with release_work"]
         );
+    }
+
+    #[test]
+    fn status_cli_prints_each_configuration_warning() {
+        let lines = format_config_warnings(&serde_json::json!(["first problem", "second problem"]));
+        assert_eq!(
+            lines,
+            [
+                "  configuration warning: first problem",
+                "  configuration warning: second problem"
+            ]
+        );
+        assert!(format_config_warnings(&serde_json::Value::Null).is_empty());
     }
 
     #[test]

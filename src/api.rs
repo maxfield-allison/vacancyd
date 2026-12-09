@@ -681,6 +681,7 @@ pub(crate) fn status_body(state: &AppState) -> wire::Status {
         uptime_s: state.started.elapsed().as_secs(),
         work,
         config_revision: state.active_config_revision.clone(),
+        config_warnings: state.config_warnings.clone(),
         logging: Some(state.log.status()),
         admin_channel: Some(wire::AdminChannel {
             state: if cfg!(any(windows, target_os = "linux")) {
@@ -3289,6 +3290,44 @@ state_file = """#;
         assert_eq!(channel(&state), "listening");
         drop(listening);
         assert_eq!(channel(&state), "unavailable", "a channel that stopped");
+    }
+
+    #[test]
+    fn status_warns_when_the_loaded_config_is_the_starter_and_names_a_saved_copy() {
+        let directory = crate::secure_file::test_root().join(format!(
+            "vacancyd-status-starter-{}",
+            crate::setup::nonce().unwrap()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let _cleanup = TestDirectory(directory.clone());
+        let path = directory.join("vacancyd.toml");
+        let load = |path: &std::path::Path| {
+            AppState::new_with_config_path(Config::load(path).unwrap(), path).unwrap()
+        };
+        std::fs::write(&path, crate::starter_config::STARTER).unwrap();
+        std::fs::write(directory.join("vacancyd.before-test-old.toml"), "# mine\n").unwrap();
+
+        let warnings = status_body(&load(&path)).config_warnings;
+
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("unmodified starter"), "{warnings:?}");
+        assert!(
+            warnings[0].contains("vacancyd.before-test-old.toml"),
+            "{warnings:?}"
+        );
+        let body = serde_json::to_value(status_body(&load(&path))).unwrap();
+        assert_eq!(body["config_warnings"].as_array().unwrap().len(), 1);
+
+        // A configuration the operator changed raises none, and the field is
+        // absent from the wire rather than an empty list.
+        let customized = crate::starter_config::STARTER.replace("9811", "9812");
+        std::fs::write(&path, customized).unwrap();
+        let status = status_body(&load(&path));
+        assert!(status.config_warnings.is_empty());
+        assert!(serde_json::to_value(status)
+            .unwrap()
+            .get("config_warnings")
+            .is_none());
     }
 
     #[test]

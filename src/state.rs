@@ -309,6 +309,10 @@ pub struct AppState {
     /// only if the file could not be read at startup, which `Config::load`
     /// having already succeeded makes very unlikely.
     pub active_config_revision: Option<String>,
+    /// Problems with the configuration this process loaded, found once at
+    /// startup and reported in `/status` and the service log. Today: the
+    /// loaded file is the inert starter. They never affect readiness.
+    pub config_warnings: Vec<String>,
     pub settings_write: Mutex<()>,
     pub admission: Mutex<crate::admission::Ledger>,
     pub resources: HashMap<String, ResourceState>,
@@ -401,9 +405,13 @@ impl AppState {
 
     pub fn new_with_config_path(config: Config, config_path: impl Into<PathBuf>) -> Result<Self> {
         let config_path = config_path.into();
-        let active_config_revision = std::fs::read(&config_path)
-            .ok()
-            .map(|bytes| crate::api::revision(&bytes));
+        let loaded_config = std::fs::read(&config_path).ok();
+        let active_config_revision = loaded_config.as_deref().map(crate::api::revision);
+        let config_warnings: Vec<String> = loaded_config
+            .as_deref()
+            .and_then(|bytes| crate::starter_config::warning_for(&config_path, bytes))
+            .into_iter()
+            .collect();
         let probes = ProbeRegistry::with_builtins();
         let adapters = AdapterRegistry::with_builtins();
 
@@ -477,6 +485,7 @@ impl AppState {
         Ok(Self {
             config_path,
             active_config_revision,
+            config_warnings,
             settings_write: Mutex::new(()),
             admission: Mutex::default(),
             resources,

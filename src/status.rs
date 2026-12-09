@@ -32,6 +32,12 @@ pub struct Status {
     /// config file at startup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_revision: Option<String>,
+    /// Problems with the config the running process loaded, such as running
+    /// the inert starter after an upgrade replaced a configured file. Each is
+    /// one plain sentence. Absent when there are none or the daemon predates
+    /// the field; it never affects `ready`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub config_warnings: Vec<String>,
     /// What the daemon is logging. Absent from a daemon that predates the
     /// debug switch.
     #[serde(default, skip_serializing_if = "Option::is_none")]

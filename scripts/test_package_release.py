@@ -195,17 +195,35 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertEqual(actions["ReportedFailureRecovery"]["Impersonate"], "no")
         self.assertEqual(actions["ReportedFailureRecovery"]["Return"], "check")
         self.assertEqual(actions["SetProtectConfiguration"]["Value"],
-                         '\"[#VacancydExe]\" protect-config --config \"[CommonAppDataVacancyd]vacancyd.toml\" --require-admin-owner')
+                         '\"[#VacancydExe]\" protect-config --config \"[CommonAppDataVacancyd]vacancyd.toml\" --require-admin-owner --create-starter-if-missing')
         for key, value in {"DllEntry": "WixQuietExec", "Execute": "deferred", "Impersonate": "no", "Return": "check"}.items():
             self.assertEqual(actions["ProtectConfiguration"][key], value)
         permissions = {node.attrib["Sddl"] for node in package.iter(ns + "PermissionEx")}
-        self.assertEqual(permissions, {"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)"})
+        self.assertEqual(permissions, {"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"})
         # Keep machine-owned feature targets in the database, while requiring
         # Windows Installer to generate ordinary links rather than self-repair
         # activation that cannot inspect the admin-only configuration key path.
         self.assertEqual(properties['DISABLEADVTSHORTCUTS'], '1')
         for shortcut in package.iter(ns + "Shortcut"):
             self.assertEqual(shortcut.attrib["Advertise"], "yes")
+
+    def test_msi_never_carries_the_operator_configuration_as_a_file(self) -> None:
+        # Windows Installer replaces an unversioned file that looks unmodified
+        # (modified date not after created date), whatever NeverOverwrite says,
+        # so an upgrade swapped the starter over a live configuration. The
+        # configuration is written by protect-config, never by a file rule.
+        package = ET.parse(SCRIPT.parent.parent / "wix" / "Package.wxs")
+        ns = "{http://wixtoolset.org/schemas/v4/wxs}"
+        for file in package.iter(ns + "File"):
+            name = file.attrib.get("Name") or file.attrib["Source"].replace("\\", "/").rsplit("/", 1)[-1]
+            self.assertNotEqual(name.lower(), "vacancyd.toml", file.attrib["Id"])
+            self.assertNotIn("starter", file.attrib["Source"].lower())
+        components = {node.attrib["Id"] for node in package.iter(ns + "Component")}
+        self.assertNotIn("StarterConfig", components)
+        guids = {node.attrib["Guid"].upper() for node in package.iter(ns + "Component")}
+        self.assertNotIn("50A6F90B-E356-4F35-82C7-C585DB63E28D", guids)
+        refs = {node.attrib["Id"] for node in package.iter(ns + "ComponentRef")}
+        self.assertEqual(refs, components)
 
 
 if __name__ == "__main__":

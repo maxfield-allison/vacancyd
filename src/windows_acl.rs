@@ -211,13 +211,33 @@ fn verify(file: &File) -> io::Result<()> {
 /// install. Refuse to adopt a file whose owner is not Administrators or
 /// LocalSystem instead of taking ownership of it. The manual repair command
 /// keeps taking ownership, after an administrator has reviewed the file.
-pub fn protect_config(path: &Path, require_admin_owner: bool) -> io::Result<()> {
-    protect_config_under(&protected_root()?, path, require_admin_owner)
+///
+/// `create_starter` is the installer's other half. The MSI does not carry the
+/// configuration as a file, because Windows Installer's file rules can
+/// replace an unmodified-looking file on upgrade. It asks for the starter to
+/// be written here, exclusively and only when nothing exists at `path`.
+/// Returns whether it was written.
+pub fn protect_config(
+    path: &Path,
+    require_admin_owner: bool,
+    create_starter: bool,
+) -> io::Result<bool> {
+    protect_config_under(
+        &protected_root()?,
+        path,
+        require_admin_owner,
+        create_starter,
+    )
 }
 
 /// [`protect_config`] with the protected root given, so a test can repair a
 /// root of its own without loosening the one other tests share.
-fn protect_config_under(root: &Path, path: &Path, require_admin_owner: bool) -> io::Result<()> {
+fn protect_config_under(
+    root: &Path,
+    path: &Path,
+    require_admin_owner: bool,
+    create_starter: bool,
+) -> io::Result<bool> {
     if !path
         .parent()
         .and_then(Path::file_name)
@@ -246,6 +266,11 @@ fn protect_config_under(root: &Path, path: &Path, require_admin_owner: bool) -> 
             ),
         ));
     }
+    // After the directory checks, so nothing is written through a redirected
+    // path. The directory is the installer's protected folder, whose
+    // inheritable ACL the new file takes. An existing file, even one planted
+    // by an ordinary user, is not touched here: the owner check below refuses it.
+    let created = create_starter && crate::starter_config::write_if_absent(path)?;
     if require_admin_owner {
         let file = open(path, false)?;
         crate::acl_policy::owned_by_administrators(&descriptor_string(&file)?).map_err(
@@ -260,7 +285,8 @@ fn protect_config_under(root: &Path, path: &Path, require_admin_owner: bool) -> 
     let directory = open(parent, true)?;
     protect(&directory, true)?;
     let file = open(path, true)?;
-    protect(&file, false)
+    protect(&file, false)?;
+    Ok(created)
 }
 
 pub fn verify_config(path: &Path) -> io::Result<()> {
@@ -528,7 +554,7 @@ mod tests {
         let outside = crate::secure_file::protected_directory_outside_test_root();
         let directory = readable_vacancyd_directory(&outside);
 
-        let refused = protect_config(&directory.join("vacancyd.toml"), false).unwrap_err();
+        let refused = protect_config(&directory.join("vacancyd.toml"), false, false).unwrap_err();
 
         assert!(refused.to_string().contains("is not inside"), "{refused}");
         let sddl = descriptor_of(&directory).unwrap();
@@ -552,7 +578,7 @@ mod tests {
         crate::secure_file::junction(&link, &real);
 
         let refused =
-            protect_config(&link.join("vacancyd").join("vacancyd.toml"), false).unwrap_err();
+            protect_config(&link.join("vacancyd").join("vacancyd.toml"), false, false).unwrap_err();
 
         assert!(refused.to_string().contains("reparse point"), "{refused}");
         let sddl = descriptor_of(&directory).unwrap();
@@ -569,7 +595,7 @@ mod tests {
         let directory = readable_vacancyd_directory(&base);
         assert!(verify_directory(&directory).is_err());
 
-        protect_config(&directory.join("vacancyd.toml"), false).unwrap();
+        protect_config(&directory.join("vacancyd.toml"), false, false).unwrap();
 
         verify_config(&directory.join("vacancyd.toml")).unwrap();
         std::fs::remove_dir_all(base).unwrap();
@@ -586,9 +612,33 @@ mod tests {
         assert!(verify_directory(&root).is_err());
         let config = root.join("vacancyd.toml");
 
-        protect_config_under(&root, &config, false).unwrap();
+        protect_config_under(&root, &config, false, false).unwrap();
 
         verify_config(&config).unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// The installer's mode: the starter appears only when nothing exists,
+    /// and a configuration already there is neither replaced nor truncated.
+    #[test]
+    fn protect_config_creates_the_starter_only_when_no_file_exists() {
+        let base = crate::secure_file::protected_directory_outside_test_root();
+        let root = readable_vacancyd_directory(&base);
+        let config = root.join("vacancyd.toml");
+
+        assert!(protect_config_under(&root, &config, true, true).unwrap());
+        assert_eq!(
+            std::fs::read(&config).unwrap(),
+            crate::starter_config::STARTER.as_bytes()
+        );
+        verify_config(&config).unwrap();
+
+        std::fs::write(&config, b"# operator configuration\n").unwrap();
+        assert!(!protect_config_under(&root, &config, true, true).unwrap());
+        assert_eq!(
+            std::fs::read(&config).unwrap(),
+            b"# operator configuration\n"
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 

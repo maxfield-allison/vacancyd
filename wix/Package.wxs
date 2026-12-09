@@ -47,13 +47,24 @@
     <CustomAction Id="ReportedFailureRecovery"
                   BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
                   Execute="deferred" Impersonate="no" Return="check" />
-    <!-- Runs after files exist and before service start, including upgrades.
-         Tightening permissions never replaces operator configuration bytes.
-         NeverOverwrite keeps a configuration that already exists, so the
+    <!-- The configuration is deliberately not a file in this package. Windows
+         Installer judges an installed file without a version by its dates,
+         and treats one whose modified date is not later than its created date
+         as unmodified, so an upgrade replaced a configuration that setup or
+         an editor had written in one pass with the starter. The component's
+         NeverOverwrite and Permanent flags did not stop that: NeverOverwrite
+         is documented for registry key paths, and Permanent only stops
+         removal. Nothing in this package owns vacancyd.toml, so no file rule
+         can replace it, and uninstall leaves it.
+         Instead, this action runs after files exist and before service start,
+         including upgrades. Its create-starter-if-missing option writes the
+         starter only when no file exists, by an exclusive create that cannot replace
+         or truncate one. Tightening permissions never replaces operator
+         configuration bytes. An existing configuration is kept, and the
          installer refuses to adopt one not owned by Administrators or
          LocalSystem: an ordinary user could have planted it in ProgramData. -->
     <CustomAction Id="SetProtectConfiguration" Property="ProtectConfiguration"
-                  Value="&quot;[#VacancydExe]&quot; protect-config --config &quot;[CommonAppDataVacancyd]vacancyd.toml&quot; --require-admin-owner" />
+                  Value="&quot;[#VacancydExe]&quot; protect-config --config &quot;[CommonAppDataVacancyd]vacancyd.toml&quot; --require-admin-owner --create-starter-if-missing" />
     <CustomAction Id="ProtectConfiguration" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
                   Execute="deferred" Impersonate="no" Return="check" />
     <InstallExecuteSequence>
@@ -198,17 +209,10 @@
             <PermissionEx Sddl="O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
           </CreateFolder>
         </Component>
-        <Component Id="StarterConfig"
-                   Guid="50A6F90B-E356-4F35-82C7-C585DB63E28D"
-                   Permanent="yes"
-                   NeverOverwrite="yes">
-          <File Id="InstalledConfig"
-                Source="$(var.RepositoryRoot)\packaging\vacancyd.starter.toml"
-                Name="vacancyd.toml"
-                KeyPath="yes">
-            <PermissionEx Sddl="O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)" />
-          </File>
-        </Component>
+        <!-- No component for vacancyd.toml; see ProtectConfiguration. An
+             earlier package's permanent StarterConfig component (GUID
+             50A6F90B-E356-4F35-82C7-C585DB63E28D) is left in place when
+             that product is removed during an upgrade. Do not reuse the GUID. -->
       </Directory>
     </StandardDirectory>
 
@@ -219,7 +223,6 @@
       <ComponentRef Id="ProgramDocumentation" />
       <ComponentRef Id="DocumentationFiles" />
       <ComponentRef Id="BrandAssets" />
-      <ComponentRef Id="StarterConfig" />
       <ComponentRef Id="ProtectedDataDirectory" />
     </Feature>
   </Package>

@@ -335,11 +335,7 @@ fn read_existing(path: &Path, replace_starter: bool) -> Result<Option<Vec<u8>>> 
             }
             let bytes = std::fs::read(path)?;
             let raw = std::str::from_utf8(&bytes).context("existing configuration is not UTF-8")?;
-            if raw.replace("\r\n", "\n").trim()
-                != include_str!("../packaging/vacancyd.starter.toml")
-                    .replace("\r\n", "\n")
-                    .trim()
-            {
+            if !crate::starter_config::matches_starter(raw) {
                 bail!("existing configuration is not the unmodified MSI starter; choose a new config path instead");
             }
             Ok(Some(bytes))
@@ -379,7 +375,7 @@ fn install(answers: &Answers, path: &Path, replace_starter: bool) -> Result<Inst
         replace_starter && parent.file_name().and_then(|n| n.to_str()) == Some("vacancyd");
     #[cfg(windows)]
     if installed_directory {
-        crate::windows_acl::protect_config(&config, false)?;
+        crate::windows_acl::protect_config(&config, false, false)?;
     }
     let original = read_existing(&config, replace_starter)?;
     let token = parent.join(&token_name);
