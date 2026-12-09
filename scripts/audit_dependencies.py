@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -12,18 +13,27 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGETS = ('x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu')
 
 
-def reachable_packages(metadata: dict) -> set[tuple[str, str]]:
-    nodes = {node['id']: node for node in metadata['resolve']['nodes']}
-    packages = {p['id']: (p['name'], p['version']) for p in metadata['packages']}
-    pending = list(metadata['workspace_members'])
-    visited = set()
-    while pending:
-        package = pending.pop()
-        if package in visited:
+TREE_LINE = re.compile(r'^(\S+) v(\S+)( \([^)]*\))*$')
+
+
+def compiled_packages(tree: str) -> set[tuple[str, str]]:
+    """Packages in `cargo tree --prefix none -f '{p}'` output: the feature-resolved graph Cargo compiles.
+
+    `cargo metadata` also lists optional dependencies that no enabled feature turns on, so
+    it would report a package such as an unused optional dependency as reachable. Any line
+    that is not a package, or an empty graph, fails closed.
+    """
+    packages = set()
+    for line in tree.splitlines():
+        if not line.strip():
             continue
-        visited.add(package)
-        pending.extend(dep['pkg'] for dep in nodes[package]['deps'])
-    return {packages[p] for p in visited}
+        match = TREE_LINE.match(line)
+        if match is None:
+            raise ValueError(f'unexpected cargo tree line: {line!r}')
+        packages.add((match.group(1), match.group(2)))
+    if not packages:
+        raise ValueError('cargo tree printed no packages')
+    return packages
 
 
 def assess(report: dict, reviews: list[dict], reachable: set[tuple[str, str]], today: dt.date) -> tuple[list[str], list[str]]:
@@ -76,10 +86,13 @@ def main() -> int:
     report = json.loads(audit.stdout)  # missing/invalid report fails closed
     reachable = set()
     for target in TARGETS:
-        result = subprocess.run(['cargo', 'metadata', '--locked', '--offline', '--all-features',
-                                 '--filter-platform', target, '--format-version', '1'],
+        # Every workspace feature and every dependency kind, so tests and optional
+        # workspace features count as reachable too.
+        result = subprocess.run(['cargo', 'tree', '--locked', '--offline', '--workspace', '--all-features',
+                                 '--target', target, '--edges', 'normal,build,dev',
+                                 '--prefix', 'none', '--format', '{p}'],
                                 cwd=ROOT, check=True, capture_output=True, text=True)
-        reachable.update(reachable_packages(json.loads(result.stdout)))
+        reachable.update(compiled_packages(result.stdout))
     reviews = json.loads((ROOT / 'policy/advisory-reviews.json').read_text())['reviews']
     failures, dispositions = assess(report, reviews, reachable, dt.datetime.now(dt.timezone.utc).date())
     if audit.returncode and not dispositions and not failures:

@@ -17,6 +17,15 @@
       "disposition": "outside-supported-graphs",
       "expires": "2027-03-09",
       "rationale": "Tauri Linux GUI dependency exists in the platform-independent lockfile but is absent from every supported build graph; rechecked on each run."
+    },
+    {
+      "advisory": "RUSTSEC-2026-0543",
+      "package": "chrono",
+      "version": "0.4.45",
+      "warning": "unmaintained",
+      "disposition": "outside-supported-graphs",
+      "expires": "2027-03-09",
+      "rationale": "Optional dependency of serde_with (through tauri-utils) that no enabled feature turns on; absent from every supported compiled graph; rechecked on each run."
     }
   ]
 }
