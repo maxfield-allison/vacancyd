@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a reproducible problem with vacancyd.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report suspected vulnerabilities privately using the instructions in [SECURITY.md](https://github.com/maxfield-allison/vacancyd/blob/main/SECURITY.md).
+
+        Redact credentials, bearer tokens, private hostnames and network details from anything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `vacancyd --version`, or the commit if you built from source.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and installation method
+      description: For example Windows MSI, Windows ZIP, Linux x86-64 archive, Linux ARM64 archive or container image.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected to see instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Smallest reproduction
+      description: The smallest redacted configuration and the steps that reproduce the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or output
+      description: Relevant lines only, with secrets removed.
+      render: text

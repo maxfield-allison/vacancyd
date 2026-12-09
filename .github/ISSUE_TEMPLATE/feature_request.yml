@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an improvement to vacancyd.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        vacancyd lends a workstation's spare capacity only when its owner's policy and current resources allow it. Describe what the owner or borrower needs. Report a suspected vulnerability privately, as [SECURITY.md](https://github.com/maxfield-allison/vacancyd/blob/main/SECURITY.md) describes.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The situation and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like to see
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you tried instead
+      description: Existing settings or workarounds, and why they fall short.

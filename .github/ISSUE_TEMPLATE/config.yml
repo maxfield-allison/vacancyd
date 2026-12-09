@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/maxfield-allison/vacancyd/security/advisories/new
+    about: Report vulnerabilities privately on GitHub, or use the email address in SECURITY.md.
+  - name: Read the documentation
+    url: https://docs.vacancyd.com/
+    about: Setup, authentication, configuration and release verification.
