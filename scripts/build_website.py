@@ -78,7 +78,13 @@ def main() -> None:
     if OUTPUT.exists():
         shutil.rmtree(OUTPUT)
     OUTPUT.mkdir(parents=True)
-    for name in ["index.html", "styles.css", "app.js", "privacy/index.html"]:
+    for name in [
+        "index.html",
+        "404.html",
+        "styles.css",
+        "app.js",
+        "privacy/index.html",
+    ]:
         source = ROOT / "website" / name
         target = OUTPUT / name
         target.parent.mkdir(parents=True, exist_ok=True)
