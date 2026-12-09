@@ -231,6 +231,14 @@ pub fn sample() -> Result<ProcGpuBatch, String> {
 #[cfg(windows)]
 const GPU_ENGINE_COUNTER: &str = "\\GPU Engine(*)\\Utilization Percentage";
 
+/// Whether this platform has a per-process GPU attribution backend. Callers
+/// check it before sampling: an unsupported platform is reported once as
+/// such, rather than failing a sample on every poll.
+pub const SUPPORTED: bool = cfg!(windows);
+
+/// Why attribution cannot be read, as status and the log say it.
+pub const UNSUPPORTED_REASON: &str = "GPU attribution is not supported on this platform";
+
 /// No attributed GPU signal outside Windows yet.
 ///
 /// Linux would read this from DRM client stats (`/proc/<pid>/fdinfo`, the same
@@ -238,7 +246,7 @@ const GPU_ENGINE_COUNTER: &str = "\\GPU Engine(*)\\Utilization Percentage";
 /// implementation rather than a port of this one.
 #[cfg(not(windows))]
 pub fn sample() -> Result<ProcGpuBatch, String> {
-    Err("GPU attribution is not implemented on this platform".into())
+    Err(UNSUPPORTED_REASON.into())
 }
 
 #[cfg(windows)]

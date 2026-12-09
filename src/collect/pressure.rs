@@ -131,6 +131,12 @@ impl PressureEngine {
             .iter()
             .map(|u| u.target.as_str().to_owned())
             .collect();
+        if cfg.enabled && !trackers.is_empty() && !gpu_procs::SUPPORTED {
+            warn!(
+                gpus = trackers.len(),
+                "GPU attribution is not supported on this platform; while the GPU pressure check is enabled, vacancyd refuses new work that needs an NVIDIA GPU. To lend without GPU pressure protection, set enabled = false under [owner.gpu_pressure] and restart vacancyd; other admission checks still apply"
+            );
+        }
         Self {
             cfg,
             state_path,
@@ -219,6 +225,13 @@ impl PressureEngine {
         }
         self.last_sample = Some(Instant::now());
 
+        if !gpu_procs::SUPPORTED {
+            // The backend is off on this platform: nothing is sampled and
+            // nothing is logged per poll (`new` said so once). Each resource
+            // stays unknown with the reason, so admission keeps refusing it.
+            self.mark_all_unknown(state, gpu_procs::UNSUPPORTED_REASON, self.now_ms());
+            return Vec::new();
+        }
         let batch = match gpu_procs::sample() {
             Ok(batch) => batch,
             Err(error) => {
@@ -1979,6 +1992,45 @@ also_requires = ["mem"]
         engine.started -= std::time::Duration::from_millis(grace_ms(&state));
         assert_eq!(ids(engine.poll(&state)), vec!["gpu1"]);
         assert!(engine.poll(&state).is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_platform_without_attribution_reports_it_unsupported_without_sampling() {
+        use crate::plugin::presence::{PresenceSignal, SessionAuthority};
+        let state = two_lent_gpus();
+        state.mark_presence_sampled();
+        *state.presence.write().unwrap() = PresenceSignal {
+            session: S::Active,
+            session_authority: SessionAuthority::Ready,
+            ..PresenceSignal::default()
+        };
+        let mut engine = engine_for(&state);
+
+        assert!(engine.poll(&state).is_empty());
+
+        for id in ["gpu0", "gpu1"] {
+            let view = state.pressure_view(id).unwrap();
+            assert_eq!(view.quality, ObservationQuality::Unknown);
+            assert_eq!(
+                view.last_error.as_deref(),
+                Some("GPU attribution is not supported on this platform")
+            );
+        }
+        // The failed-sample path, which warns once, was never taken.
+        assert!(!engine.sample_failure_logged);
+        // New work is still refused: an unsupported signal is not a vacancy.
+        let refusal = crate::gate::pressure_refusal(&state, &state.config.resources[0]).unwrap();
+        assert!(
+            refusal.detail.contains("pressure is unknown"),
+            "{refusal:?}"
+        );
+        let status = crate::api::status_body(&state);
+        let pressure = status.resources[0].pressure.as_ref().unwrap();
+        assert_eq!(
+            pressure.attribution,
+            vacancyd::status::Attribution::Unsupported
+        );
     }
 
     #[test]

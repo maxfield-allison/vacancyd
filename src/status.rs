@@ -305,10 +305,26 @@ impl Status {
     }
 }
 
+/// Whether the platform can attribute GPU load to processes at all. An
+/// `unsupported` platform never takes a reading, which is different from a
+/// reading that is unknown, stale or failed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Attribution {
+    /// The platform has an attribution backend. Also what a daemon that
+    /// predates the field means.
+    #[default]
+    Supported,
+    Unsupported,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Pressure {
     #[serde(flatten)]
     pub observation: Observation,
+    /// Whether this platform has a per-process GPU attribution backend.
+    #[serde(default)]
+    pub attribution: Attribution,
     pub non_lender_pct: Option<f64>,
     pub engaged: Option<bool>,
     /// The engage threshold in force.

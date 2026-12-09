@@ -386,6 +386,11 @@ pub(crate) fn status_body(state: &AppState) -> wire::Status {
                     .as_ref()
                     .map(|observation| wire::Pressure {
                         observation: observation_status(observation),
+                        attribution: if crate::probes::gpu_procs::SUPPORTED {
+                            wire::Attribution::Supported
+                        } else {
+                            wire::Attribution::Unsupported
+                        },
                         non_lender_pct: pressure_sample.map(|v| v.non_lender_pct),
                         engaged: pressure_sample.map(|v| v.engaged),
                         threshold_pct: pressure_sample.map(|v| v.threshold_pct),
