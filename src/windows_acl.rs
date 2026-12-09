@@ -625,6 +625,8 @@ mod tests {
         let base = crate::secure_file::protected_directory_outside_test_root();
         let root = readable_vacancyd_directory(&base);
         let config = root.join("vacancyd.toml");
+        // The shared fixture writes a configuration; this test starts without one.
+        std::fs::remove_file(&config).unwrap();
 
         assert!(protect_config_under(&root, &config, true, true).unwrap());
         assert_eq!(
