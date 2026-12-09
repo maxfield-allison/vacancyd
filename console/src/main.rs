@@ -3,6 +3,8 @@
 #[cfg(all(windows, not(target_feature = "crt-static")))]
 compile_error!("Windows console requires the static C runtime");
 
+#[cfg_attr(not(windows), allow(dead_code))]
+mod icon;
 #[cfg(windows)]
 mod save;
 #[cfg(windows)]

@@ -4,6 +4,7 @@ use std::{
     sync::Arc,
 };
 use tauri::{
+    image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager,
@@ -152,7 +153,19 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
             },
             _ => (),
         });
-    if let Some(icon) = app.default_window_icon() {
+    // The lit mark is the embedded icon. The unlit one is the same pixels with
+    // the V recoloured (`icon::unlit_rgba`): the sign switched off, shown while
+    // nothing is answering, as the console window does.
+    // Owned copies, because the poll task outlives the borrow of `app`.
+    let owned =
+        |pixels: Vec<u8>, icon: &Image<'_>| Image::new_owned(pixels, icon.width(), icon.height());
+    let lit = app
+        .default_window_icon()
+        .map(|icon| owned(icon.rgba().to_vec(), icon));
+    let unlit = app
+        .default_window_icon()
+        .map(|icon| owned(crate::icon::unlit_rgba(icon.rgba()), icon));
+    if let Some(icon) = &lit {
         builder = builder.icon(icon.clone());
     }
     let tray = builder.build(app)?;
@@ -160,8 +173,13 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
     // renderer's single-flight poll. Mutations still share the managed client.
     let reader = StatusClient::new().map_err(|error| tauri::Error::Anyhow(error.into()))?;
     tauri::async_runtime::spawn(async move {
+        // The tray starts lit, with "connecting" in its tooltip.
+        let mut shown_lit = true;
         loop {
             let poll = reader.poll().await;
+            // Only a readable status keeps the sign lit. The states inside it
+            // (vacancy, owner present, paused) are the label's to carry.
+            let online = matches!(poll, Poll::Online { .. });
             let (label, can_pause, can_resume) = match poll {
                 // Same priority the window uses: readiness and owner
                 // protection outrank the lending switch, which outranks
@@ -201,6 +219,16 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
             let _ = pause.set_enabled(can_pause);
             let _ = resume.set_enabled(can_resume);
             let _ = tray.set_tooltip(Some(format!("vacancyd: {label}")));
+            if online != shown_lit {
+                let wanted = if online { &lit } else { &unlit };
+                // A refused change is tried again on the next poll.
+                if wanted
+                    .as_ref()
+                    .is_some_and(|icon| tray.set_icon(Some(icon.clone())).is_ok())
+                {
+                    shown_lit = online;
+                }
+            }
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         }
     });

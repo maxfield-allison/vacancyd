@@ -1,0 +1,1 @@
+The tray icon turns slate when the owner console cannot read the service's status, and returns to amber when it can, matching the console window. Vacancy, owner-present and paused states keep the amber icon.
