@@ -2,7 +2,7 @@ from copy import deepcopy
 import datetime as dt
 import unittest
 
-from scripts.audit_dependencies import assess, compiled_packages
+from scripts.audit_dependencies import assess, compiled_packages, reachable_packages
 
 
 class AuditReviewTests(unittest.TestCase):
@@ -43,6 +43,11 @@ class AuditReviewTests(unittest.TestCase):
         now = dt.date(2026, 9, 16)
         self.assertFalse(assess(report, [review], set(), now)[0])
         self.assertTrue(assess(report, [review], {('unic-ucd-ident', '0.9.0')}, now)[0])
+        metadata = {'workspace_members': ['root'], 'packages': [
+            {'id': 'root', 'name': 'app', 'version': '1'}, {'id': 'dep', 'name': 'dep', 'version': '2'},
+            {'id': 'unused', 'name': 'unused', 'version': '3'}], 'resolve': {'nodes': [
+                {'id': 'root', 'deps': [{'pkg': 'dep'}]}, {'id': 'dep', 'deps': []}, {'id': 'unused', 'deps': []}]}}
+        self.assertEqual(reachable_packages(metadata), {('app', '1'), ('dep', '2')})
         tree = ('app v1.0.0 (/src/app)\ndep v2.0.0\nmacro v3.1.0 (proc-macro)\ndep v2.0.0 (*)\n'
                 '\nconsole v1.0.0 (/src/app/console)\n')
         self.assertEqual(compiled_packages(tree), {('app', '1.0.0'), ('dep', '2.0.0'),
